@@ -1,0 +1,10 @@
+Dimension,Parameter / Metric,Observed Value,Status
+Evidence Extraction,Total Extracted Quadruples (N),15,Validated
+Semantic Alignment,Cross-Encoder Entailment (P_ent),0.9849,High Confidence
+Ontological Rigor,KG Grounding Score (S_KG),0.8000,Valid Schema/Relations
+Temporal Consistency,Temporal Anchor Score (S_temp),1.0000,Fully Grounded
+Refusal Gate,Refusal Multiplier (S_refusal),1.0000,Passed
+Composite Trust,Final Trust Score (S_Trust),0.7880,HIGH_TRUST Tier
+Safety Verification,Hallucination Flag,False,Hallucination-Resistant
+Citation Coverage,Verified Claim Support,100.0% (1/1 claims),Fully Supported
+Pipeline Routing,Approved for Stage 4 PPI,True,Forwarded

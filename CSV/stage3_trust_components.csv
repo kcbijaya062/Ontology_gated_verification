@@ -1,0 +1,6 @@
+Symbol,Metric Name,Definition & Formulation,Range
+$P_{ent}$,Cross-Encoder Entailment Probability,DeBERTa-v3-large-mnli entailment score measuring premise-hypothesis alignment.,"[0.0, 1.0]"
+$S_{KG}$,Knowledge Graph Grounding Score,Weighted composite: 0.4*S_ontology + 0.4*S_relation + 0.2*S_entity (Eq. 8).,"[0.0, 1.0]"
+$S_{temp}$,Temporal Consistency Score,Ratio of valid temporal anchors to extracted structural anchors.,"[0.0, 1.0]"
+$S_{refusal}$,Refusal/Sufficiency Signal,"Binary/Continuous gating penalty for insufficient evidence (0.0 if refused, 1.0 otherwise).","{0.0, 1.0}"
+$S_{Trust}$,Final Trust Score,Multiplicative aggregation: P_ent * S_KG * S_temp * S_refusal (Eq. 9).,"[0.0, 1.0]"

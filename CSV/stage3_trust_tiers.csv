@@ -1,0 +1,4 @@
+Trust Tier,Score Range,Hallucination Flag,Stage 4 Routing
+High Trust,S_Trust >= 0.70,False,Approved for PPI Calibration (Forwarded)
+Medium Trust,0.40 <= S_Trust < 0.70,False,Retained with conditional routing
+Low Trust / Gated,S_Trust < 0.40 or Gate Violated,True,Filtered Out (Blocked; triggers refusal)
