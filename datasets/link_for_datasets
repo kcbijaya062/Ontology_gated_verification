@@ -10,8 +10,16 @@ unzip Dataset.zip
 
 cd ../MultiQA/models
 unzip Models.zip
+#SETUP FOR MULTITQ
+bash setup_env.sh
+#Running the code
+MultiQA runs in two stages: an NER preprocessing pass that adds entity/time annotations to each question (output written to data/MultiTQ/questions/processed_questions/),
+and the actual QA training.
 
-  #FACTSCORE
+cd MultiQA
+python ner_task.py                          # NER preprocessing (uses GPU if available)
+python ./train_qa_model.py --model multiqa  # Train MultiQA
+#FACTSCORE
   https://github.com/shmsw25/FActScore   #NOT USED FORM MY EXPERIMENT
 #KILT
   https://github.com/facebookresearch/KILT
