@@ -1,0 +1,223 @@
+import os
+os.environ['HF_HUB_DISABLE_SYMLINKS_WARNING'] = '1'
+
+# ==============================================================================
+# BLOCK 1: STREAMING-SAFE BENCHMARK LOADER & EMBEDDING CACHE (THESIS EDITION) (fixed)
+# ==============================================================================
+
+import random
+import sys
+import time
+import traceback
+
+import nltk
+import numpy as np
+import torch
+from datasets import load_dataset
+from sentence_transformers import SentenceTransformer
+from tqdm.auto import tqdm
+
+for _res in ("punkt", "punkt_tab"):          # newer NLTK needs punkt_tab
+    try:
+        nltk.data.find(f"tokenizers/{_res}")
+    except LookupError:
+        nltk.download(_res, quiet=True)
+
+SEED = 42
+random.seed(SEED)
+torch.manual_seed(SEED)
+np.random.seed(SEED)
+
+MAX_INDEX = 1000          # Samples per benchmark
+SHUFFLE_BUFFER = 10_000   # Streaming shuffle buffer
+REQUIRE_ALL = False       # True => raise if any benchmark failed to load
+EXPECTED = ["PubMedQA", "KILT-NQ", "KILT-HotpotQA", "MultiTQ"]
+
+print("🚀 Initializing Stage 1: Loading embedding model (all-MiniLM-L6-v2)...")
+embedder = SentenceTransformer("all-MiniLM-L6-v2")
+print("✅ Embedding model loaded successfully.\n")
+
+REGISTRY = {}
+
+
+def fetch_safe_samples(ds, max_samples=1000, streaming=False):
+    """Seeded random sample from datasets."""
+    try:
+        ds = ds.shuffle(seed=SEED, buffer_size=SHUFFLE_BUFFER) if streaming else ds.shuffle(seed=SEED)
+    except Exception as e:
+        print(f"⚠️ Shuffle unavailable ({e}); falling back to first {max_samples} rows.")
+    collected = []
+    try:
+        for idx, item in enumerate(ds):
+            if idx >= max_samples:
+                break
+            collected.append(item)
+    except Exception as e:
+        print(f"⚠️ Error during sample collection after {len(collected)} rows: {e}")
+    return collected
+
+
+def load_benchmark(name, loader, streaming):
+    print(f"START {name}")
+    t0 = time.time()
+    try:
+        print(f"📥 Loading {name}...")
+        sys.stdout.flush()
+        REGISTRY[name] = fetch_safe_samples(loader(), MAX_INDEX, streaming=streaming)
+        print(f"✅ {name} loaded ({len(REGISTRY[name]):,} samples) in {time.time() - t0:.2f}s")
+    except Exception:
+        print(f"❌ {name} failed:")
+        traceback.print_exc()
+    print(f"DONE {name}\n")
+
+
+load_benchmark("PubMedQA",
+               lambda: load_dataset("qiaojin/pubmed_qa", "pqa_labeled", split="train"), streaming=False)
+load_benchmark("KILT-NQ",
+               lambda: load_dataset("facebook/kilt_tasks", name="nq", split="train", streaming=True), streaming=True)
+load_benchmark("KILT-HotpotQA",
+               lambda: load_dataset("facebook/kilt_tasks", name="hotpotqa", split="train", streaming=True), streaming=True)
+
+
+def _multitq_loader():
+    try:
+        return load_dataset("chenziyang/MultiTQ", split="train", streaming=True)
+    except Exception:
+        print("⚠️ MultiTQ hub load failed. Trying local JSON fallback (multitq_train.json)...")
+        return load_dataset("json", data_files={"train": "multitq_train.json"}, split="train", streaming=True)
+
+
+load_benchmark("MultiTQ", _multitq_loader, streaming=True)
+
+# ==============================================================================
+# REGISTRY DIAGNOSTICS & SUMMARY
+# ==============================================================================
+print("\n" + "=" * 60)
+print("REGISTERED THESIS BENCHMARK SUITE")
+print("=" * 60)
+total_records = 0
+for name, samples in REGISTRY.items():
+    total_records += len(samples)
+    print(f"📌 {name:15s} : {len(samples):,} samples loaded")
+print("-" * 60)
+print(f"📊 Total Active Benchmark Pool Records: {total_records:,} (cap MAX_INDEX={MAX_INDEX} per benchmark)")
+print("=" * 60)
+
+if not REGISTRY:
+    raise RuntimeError("❌ CRITICAL: No datasets loaded into REGISTRY.")
+
+_missing = [n for n in EXPECTED if n not in REGISTRY or not REGISTRY[n]]
+if _missing:
+    msg = f"Benchmarks missing or empty: {_missing}. Later stages will silently skip them."
+    if REQUIRE_ALL:
+        raise RuntimeError("❌ " + msg)
+    print("⚠️ " + msg)
+
+
+# ==============================================================================
+# TEXT EXTRACTION (gold answers are NEVER used as evidence)
+# ==============================================================================
+def extract_context(item):
+    """
+    Evidence passage text for a record; "" when the dataset ships no passage text.
+      - PubMedQA: ONLY context["contexts"] (abstract paragraphs). The context dict also holds section
+        labels, MeSH terms and model predictions, which must not become evidence.
+      - KILT: records hold the question, gold answers and provenance POINTERS (title / wikipedia_id /
+        paragraph ids); passage text lives in the separate kilt_wikipedia dataset.
+      - MultiTQ: records hold only question / answers; supporting facts live in the KG files.
+      For KILT / MultiTQ attach retrieved text as item["_evidence"] (see attach_evidence) and it is used here.
+    Building evidence from the gold answer ("Answer: X | Source: Y") makes NLI circular, so it is not done.
+    """
+    if not isinstance(item, dict):
+        return ""
+    ev = item.get("_evidence") or item.get("passage") or item.get("context_text")
+    if ev:
+        return str(ev)
+    ctx = item.get("context")
+    if isinstance(ctx, dict):
+        paras = ctx.get("contexts")
+        if isinstance(paras, list):
+            return " ".join(str(p).strip() for p in paras if p)
+        return " ".join(v for v in ctx.values() if isinstance(v, str))
+    if isinstance(ctx, str):
+        return ctx
+    if isinstance(ctx, list):
+        return " ".join(str(p).strip() for p in ctx if p)
+    return ""
+
+
+def extract_gold_answer(item):
+    """Gold answer string, kept separate from evidence."""
+    if not isinstance(item, dict):
+        return ""
+    if item.get("final_decision"):
+        return str(item["final_decision"])
+    for out in item.get("output") or []:               # KILT
+        if isinstance(out, dict) and out.get("answer"):
+            return str(out["answer"])
+    answers = item.get("answers")                       # MultiTQ
+    if isinstance(answers, list) and answers:
+        return " ; ".join(map(str, answers[:5]))
+    return ""
+
+
+def extract_long_answer(item):
+    """PubMedQA long-form conclusion."""
+    return str(item.get("long_answer", "")) if isinstance(item, dict) else ""
+
+
+def attach_evidence(dataset_name, provider):
+    """Attach retrieved passage text to every cached item: provider(item) -> str. Re-run the Stage 1 UI after."""
+    n = 0
+    for item in CACHED_DATA[dataset_name]["items"]:
+        text = provider(item)
+        if text:
+            item["_evidence"] = text
+            n += 1
+    print(f"Attached evidence to {n}/{len(CACHED_DATA[dataset_name]['items'])} items of {dataset_name}")
+
+
+# ==============================================================================
+# EMBEDDING CACHE
+# ==============================================================================
+CACHED_DATA = {}
+print("\n🔄 Starting embedding generation for loaded samples...")
+_dim_printed = False
+for dataset_name, samples in tqdm(REGISTRY.items(), desc="Datasets", total=len(REGISTRY)):
+    try:
+        texts, processed_samples = [], []
+        for item in tqdm(samples, desc=f"Preparing {dataset_name}", leave=False):
+            if not isinstance(item, dict):
+                text = str(item).strip()
+                item = {"question": text}
+            elif dataset_name == "PubMedQA":
+                text = item.get("question", "") or str(item)
+            elif dataset_name == "MultiTQ":
+                text = item.get("question", "") or item.get("input", "") or str(item.get("text", ""))
+            elif dataset_name in ("KILT-NQ", "KILT-HotpotQA"):
+                text = item.get("input", "")
+            else:
+                text = item.get("question") or item.get("input") or ""
+            text = str(text).strip()
+            item["_display_text"] = text
+            processed_samples.append(item)
+            texts.append(text if text else "[EMPTY]")
+
+        embeddings = embedder.encode(
+            texts,
+            convert_to_tensor=True,
+            normalize_embeddings=True,
+            show_progress_bar=True,
+            batch_size=128,
+        )
+        if not _dim_printed:
+            print(f"🔍 Verified Embedding Dimension: {embeddings.shape[1]}")
+            _dim_printed = True
+
+        CACHED_DATA[dataset_name] = {"items": processed_samples, "embeddings": embeddings}
+        print(f"✅ Successfully cached {dataset_name}")
+    except Exception as exc:
+        print(f"❌ Failed caching/indexing {dataset_name}: {exc}")
+        traceback.print_exc()
+
+print("\n🎉 Block 1 Complete. Ready for Block 2.")
