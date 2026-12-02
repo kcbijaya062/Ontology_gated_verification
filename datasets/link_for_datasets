@@ -1,0 +1,62 @@
+#MULTITQ 
+https://github.com/czy1999/MultiTQ
+MULTITQ is a large-scale dataset featuring ample relevant facts and multiple temporal granularities.
+
+🤗Datasets Link: https://huggingface.co/datasets/chenziyang/MultiTQ
+git clone https://github.com/czy1999/MultiTQ.git
+
+cd ./MultiTQ/data
+unzip Dataset.zip
+
+cd ../MultiQA/models
+unzip Models.zip
+
+  #FACTSCORE
+  https://github.com/shmsw25/FActScore   #NOT USED FORM MY EXPERIMENT
+#KILT
+  https://github.com/facebookresearch/KILT
+#SETUP 
+  conda create -n kilt37 -y python=3.7 && conda activate kilt37
+pip install -e .
+
+  The KILT knowledge source can be downloaded here: kilt_knowledgesource.json (34.76GiB).
+It is based on the 2019/08/01 Wikipedia dump.
+We use mongoDB to index the knowledge base (but you can use any json-based db).
+To import the knowledge source in mongoDB run:
+
+wget http://dl.fbaipublicfiles.com/KILT/kilt_knowledgesource.json
+mongoimport --db kilt --collection knowledgesource --file kilt_knowledgesource.json
+Structure of each record
+{
+ 'wikipedia_title': 'Email marketing',
+ 'wikipedia_id': 1101759, 
+ 'text': ['p1', 'p2',...., 'pn'], # list of paragraph text
+ 'anchors': [{"text":,"href":,"paragraph_id":,"start":,"end":} ]  , 
+ 'categories': 'comma separated list of categories'
+ 'history': # some info from wikipedia, including original url
+ 'wikidata_info': # wikidata info
+ }
+#DOWNLOADING DATA
+mkdir data
+python scripts/download_all_kilt_data.py
+python scripts/get_triviaqa_input.py
+
+#PUBMEDQA
+  https://github.com/pubmedqa/pubmedqa
+#DOWNLOAD
+PQA-L is already in ./data/
+
+PQA-U
+Split the dataset
+After downloading PQA-A and PQA-U as ori_pqaa.json and ori_pqau.json in the ./data/, enter the ./preprocess/ directory and split the dataset:
+
+cd preprocess
+python split_dataset.py pqaa
+python split_dataset.py pqal
+Please be aware that there is no offical code for splitting PQA-U.
+
+Evaluation and submission
+To evaluate your model predictions, please prepare the results in a json format where the key is PMID and value is one of "yes", "no", and "maybe". Run the following script to get the performance:
+
+python evaluation.py PREDICTIONS_PATH
+PQA-A
